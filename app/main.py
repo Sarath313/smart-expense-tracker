@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
+from fastapi.middleware.cors import CORSMiddleware
 
 from sqlalchemy import event
 
@@ -15,6 +16,7 @@ from app.api.auth import router as auth_router
 from app.api.expenses import router as expense_router
 from app.api.income import router as income_router
 from app.api.dashboard import router as dashboard_router
+from app.api.categories import router as category_router
 
 
 # ==========================================
@@ -45,7 +47,6 @@ def before_cursor_execute(
     context,
     executemany
 ):
-
     context._query_start_time = time.perf_counter()
 
 
@@ -58,7 +59,6 @@ def after_cursor_execute(
     context,
     executemany
 ):
-
     start_time = getattr(
         context,
         "_query_start_time",
@@ -73,15 +73,12 @@ def after_cursor_execute(
     ) * 1000
 
     if duration >= SLOW_QUERY_THRESHOLD_MS:
-
         logger.warning(
             "SLOW DATABASE QUERY - Duration: %.2fms - SQL: %s",
             duration,
             statement
         )
-
     else:
-
         logger.debug(
             "DATABASE QUERY - Duration: %.2fms",
             duration
@@ -90,7 +87,6 @@ def after_cursor_execute(
 
 @event.listens_for(engine, "handle_error")
 def database_query_error(exception_context):
-
     logger.error(
         "DATABASE QUERY ERROR - %s",
         exception_context.original_exception
@@ -120,6 +116,22 @@ app = FastAPI(
     description="Personal Finance Management REST API",
     version="1.0.0",
     lifespan=lifespan
+)
+
+
+# ==========================================
+# CORS CONFIGURATION
+# ==========================================
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -232,6 +244,7 @@ app.include_router(auth_router)
 app.include_router(expense_router)
 app.include_router(income_router)
 app.include_router(dashboard_router)
+app.include_router(category_router)
 
 
 # ==========================================
@@ -248,3 +261,4 @@ def home():
         "status": "Running successfully"
     }
 
+ 

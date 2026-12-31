@@ -13,7 +13,13 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.user import User
 
-from app.schemas.user import UserCreate, UserResponse
+from app.schemas.user import (
+    UserCreate,
+    UserResponse,
+    UserProfileUpdate,
+    PasswordChange
+)
+
 from app.schemas.auth import UserLogin, Token
 
 from app.services.security import (
@@ -154,7 +160,6 @@ def login_for_access_token(
     db: Session = Depends(get_db)
 ):
 
-    # Swagger sends the email in the username field
     user = authenticate_user(
         form_data.username,
         form_data.password,
@@ -185,6 +190,87 @@ def get_my_profile(
 ):
 
     return current_user
+
+
+# ==========================================
+# UPDATE USER PROFILE
+# ==========================================
+
+@router.put(
+    "/me",
+    response_model=UserResponse,
+    status_code=status.HTTP_200_OK
+)
+def update_my_profile(
+    profile_data: UserProfileUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+
+    current_user.full_name = profile_data.full_name.strip()
+
+    if len(current_user.full_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Full name must contain at least 2 characters"
+        )
+
+    try:
+        db.commit()
+        db.refresh(current_user)
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return current_user
+
+
+# ==========================================
+# CHANGE USER PASSWORD
+# ==========================================
+
+@router.put(
+    "/change-password",
+    status_code=status.HTTP_200_OK
+)
+def change_password(
+    password_data: PasswordChange,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_active_user)
+):
+
+    if not verify_password(
+        password_data.current_password,
+        current_user.hashed_password
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Current password is incorrect"
+        )
+
+    if password_data.current_password == password_data.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must be different from current password"
+        )
+
+    current_user.hashed_password = get_password_hash(
+        password_data.new_password
+    )
+
+    try:
+        db.commit()
+
+    except Exception:
+        db.rollback()
+        raise
+
+    return {
+        "success": True,
+        "message": "Password changed successfully"
+    }
+
 
 
 
