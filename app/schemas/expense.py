@@ -5,7 +5,10 @@ from decimal import Decimal
 from pydantic import BaseModel, Field, ConfigDict
 
 
-# Create Expense Schema
+# ==========================================
+# CREATE EXPENSE SCHEMA
+# ==========================================
+
 class ExpenseCreate(BaseModel):
 
     title: str = Field(
@@ -33,7 +36,10 @@ class ExpenseCreate(BaseModel):
     category_id: int
 
 
-# Update Expense Schema
+# ==========================================
+# UPDATE EXPENSE SCHEMA
+# ==========================================
+
 class ExpenseUpdate(BaseModel):
 
     title: str | None = Field(
@@ -61,7 +67,22 @@ class ExpenseUpdate(BaseModel):
     category_id: int | None = None
 
 
-# Expense Response Schema
+# ==========================================
+# CATEGORY RESPONSE SCHEMA
+# ==========================================
+
+class ExpenseCategoryResponse(BaseModel):
+
+    id: int
+    name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# ==========================================
+# EXPENSE RESPONSE SCHEMA
+# ==========================================
+
 class ExpenseResponse(BaseModel):
 
     id: int
@@ -72,6 +93,8 @@ class ExpenseResponse(BaseModel):
     payment_method: str | None
     user_id: int
     category_id: int
+    category: ExpenseCategoryResponse
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+

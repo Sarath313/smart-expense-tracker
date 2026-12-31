@@ -1,3 +1,4 @@
+
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -8,7 +9,8 @@ from sqlalchemy import (
     DateTime,
     Numeric,
     Text,
-    CheckConstraint
+    CheckConstraint,
+    Index
 )
 
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -26,12 +28,24 @@ class Income(Base):
             "amount > 0",
             name="check_income_amount_positive"
         ),
+
+        # Composite index for user-specific date queries
+        Index(
+            "ix_incomes_user_date",
+            "user_id",
+            "income_date"
+        ),
+
+        # Index for category filtering
+        Index(
+            "ix_incomes_category_id",
+            "category_id"
+        ),
     )
 
     # Primary Key
     id: Mapped[int] = mapped_column(
-        primary_key=True,
-        index=True
+        primary_key=True
     )
 
     # Income Information

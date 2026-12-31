@@ -7,7 +7,6 @@ from pydantic import BaseModel, Field, ConfigDict
 
 # Create Income Schema
 class IncomeCreate(BaseModel):
-
     title: str = Field(
         ...,
         min_length=2,
@@ -22,7 +21,6 @@ class IncomeCreate(BaseModel):
     )
 
     description: str | None = None
-
     income_date: date
 
     income_source: str | None = Field(
@@ -35,7 +33,6 @@ class IncomeCreate(BaseModel):
 
 # Update Income Schema
 class IncomeUpdate(BaseModel):
-
     title: str | None = Field(
         default=None,
         min_length=2,
@@ -50,7 +47,6 @@ class IncomeUpdate(BaseModel):
     )
 
     description: str | None = None
-
     income_date: date | None = None
 
     income_source: str | None = Field(
@@ -61,9 +57,16 @@ class IncomeUpdate(BaseModel):
     category_id: int | None = None
 
 
+# Nested Category Response Schema
+class IncomeCategoryResponse(BaseModel):
+    id: int
+    name: str
+
+    model_config = ConfigDict(from_attributes=True)
+
+
 # Income Response Schema
 class IncomeResponse(BaseModel):
-
     id: int
     title: str
     amount: Decimal
@@ -72,6 +75,8 @@ class IncomeResponse(BaseModel):
     income_source: str | None
     user_id: int
     category_id: int
+    category: IncomeCategoryResponse
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+

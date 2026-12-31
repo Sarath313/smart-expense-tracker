@@ -1,17 +1,28 @@
+
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, DeclarativeBase
 
 from app.config import settings
 
 
-# Create database engine
+# ==========================================
+# DATABASE ENGINE
+# ==========================================
+
 engine = create_engine(
     settings.DATABASE_URL,
+    pool_size=10,
+    max_overflow=20,
+    pool_timeout=30,
+    pool_recycle=1800,
     pool_pre_ping=True
 )
 
 
-# Create database session
+# ==========================================
+# DATABASE SESSION
+# ==========================================
+
 SessionLocal = sessionmaker(
     bind=engine,
     autocommit=False,
@@ -19,12 +30,18 @@ SessionLocal = sessionmaker(
 )
 
 
-# Base class for database models
+# ==========================================
+# BASE CLASS FOR DATABASE MODELS
+# ==========================================
+
 class Base(DeclarativeBase):
     pass
 
 
-# Database dependency
+# ==========================================
+# DATABASE DEPENDENCY
+# ==========================================
+
 def get_db():
 
     db = SessionLocal()
@@ -34,5 +51,17 @@ def get_db():
 
     finally:
         db.close()
-        # Import models to register them with SQLAlchemy
+
+
+# ==========================================
+# IMPORT MODELS
+# ==========================================
+
+# Register models with SQLAlchemy metadata.
+from app.models.user import User
+from app.models.category import Category
+from app.models.expense import Expense
+from app.models.income import Income
+
+
  

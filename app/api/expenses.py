@@ -1,4 +1,7 @@
 
+from datetime import date
+from decimal import Decimal
+
 from fastapi import (
     APIRouter,
     Depends,
@@ -7,7 +10,7 @@ from fastapi import (
     Query
 )
 
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
 from app.models.expense import Expense
@@ -19,6 +22,8 @@ from app.schemas.expense import (
     ExpenseUpdate,
     ExpenseResponse
 )
+
+from app.schemas.common import APIResponse
 
 from app.api.dependencies import get_current_user
 
@@ -65,7 +70,7 @@ def validate_expense_category(
 
 @router.post(
     "/",
-    response_model=ExpenseResponse,
+    response_model=APIResponse[ExpenseResponse],
     status_code=status.HTTP_201_CREATED
 )
 def create_expense(
@@ -94,31 +99,147 @@ def create_expense(
     db.commit()
     db.refresh(new_expense)
 
-    return new_expense
+    # Load category relationship
+    db.refresh(new_expense, attribute_names=["category"])
+
+    return APIResponse(
+        success=True,
+        message="Expense created successfully",
+        data=new_expense
+    )
 
 
 # ==========================================
-# GET ALL EXPENSES
+# GET ALL EXPENSES WITH FILTERING
 # ==========================================
 
 @router.get(
     "/",
-    response_model=list[ExpenseResponse]
+    response_model=APIResponse[dict]
 )
 def get_all_expenses(
-    skip: int = Query(default=0, ge=0),
-    limit: int = Query(default=20, ge=1, le=100),
+    search: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=150
+    ),
+    category_id: int | None = Query(
+        default=None,
+        gt=0
+    ),
+    date_from: date | None = None,
+    date_to: date | None = None,
+    min_amount: Decimal | None = Query(
+        default=None,
+        ge=0
+    ),
+    max_amount: Decimal | None = Query(
+        default=None,
+        ge=0
+    ),
+    skip: int = Query(
+        default=0,
+        ge=0
+    ),
+    limit: int = Query(
+        default=20,
+        ge=1,
+        le=100
+    ),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
 
-    expenses = db.query(Expense).filter(
-        Expense.user_id == current_user.id
-    ).order_by(
-        Expense.expense_date.desc()
-    ).offset(skip).limit(limit).all()
+    # Validate date range
+    if date_from and date_to and date_from > date_to:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="date_from cannot be later than date_to"
+        )
 
-    return expenses
+    # Validate amount range
+    if (
+        min_amount is not None
+        and max_amount is not None
+        and min_amount > max_amount
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="min_amount cannot be greater than max_amount"
+        )
+
+    # Base query: current user's expenses only
+    query = db.query(Expense).filter(
+        Expense.user_id == current_user.id
+    )
+
+    # Search by expense title
+    if search:
+        query = query.filter(
+            Expense.title.ilike(f"%{search}%")
+        )
+
+    # Filter by category
+    if category_id is not None:
+        query = query.filter(
+            Expense.category_id == category_id
+        )
+
+    # Filter by date range
+    if date_from is not None:
+        query = query.filter(
+            Expense.expense_date >= date_from
+        )
+
+    if date_to is not None:
+        query = query.filter(
+            Expense.expense_date <= date_to
+        )
+
+    # Filter by amount range
+    if min_amount is not None:
+        query = query.filter(
+            Expense.amount >= min_amount
+        )
+
+    if max_amount is not None:
+        query = query.filter(
+            Expense.amount <= max_amount
+        )
+
+    # Count matching records before pagination
+    total = query.count()
+
+    # Fetch expenses and categories together
+    expenses = (
+        query
+        .options(joinedload(Expense.category))
+        .order_by(
+            Expense.expense_date.desc(),
+            Expense.id.desc()
+        )
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+
+    # Convert SQLAlchemy objects into Pydantic objects
+    expense_items = [
+        ExpenseResponse.model_validate(expense)
+        for expense in expenses
+    ]
+
+    return APIResponse(
+        success=True,
+        message="Expenses retrieved successfully",
+        data={
+            "items": expense_items,
+            "total": total,
+            "skip": skip,
+            "limit": limit,
+            "has_more": skip + len(expense_items) < total
+        }
+    )
 
 
 # ==========================================
@@ -127,7 +248,7 @@ def get_all_expenses(
 
 @router.get(
     "/{expense_id}",
-    response_model=ExpenseResponse
+    response_model=APIResponse[ExpenseResponse]
 )
 def get_expense(
     expense_id: int,
@@ -135,10 +256,15 @@ def get_expense(
     current_user: User = Depends(get_current_user)
 ):
 
-    expense = db.query(Expense).filter(
-        Expense.id == expense_id,
-        Expense.user_id == current_user.id
-    ).first()
+    expense = (
+        db.query(Expense)
+        .options(joinedload(Expense.category))
+        .filter(
+            Expense.id == expense_id,
+            Expense.user_id == current_user.id
+        )
+        .first()
+    )
 
     if not expense:
         raise HTTPException(
@@ -146,7 +272,11 @@ def get_expense(
             detail="Expense not found"
         )
 
-    return expense
+    return APIResponse(
+        success=True,
+        message="Expense retrieved successfully",
+        data=expense
+    )
 
 
 # ==========================================
@@ -155,7 +285,7 @@ def get_expense(
 
 @router.put(
     "/{expense_id}",
-    response_model=ExpenseResponse
+    response_model=APIResponse[ExpenseResponse]
 )
 def update_expense(
     expense_id: int,
@@ -190,9 +320,15 @@ def update_expense(
         setattr(expense, field, value)
 
     db.commit()
-    db.refresh(expense)
 
-    return expense
+    # Refresh expense and load its category
+    db.refresh(expense, attribute_names=["category"])
+
+    return APIResponse(
+        success=True,
+        message="Expense updated successfully",
+        data=expense
+    )
 
 
 # ==========================================
@@ -201,7 +337,7 @@ def update_expense(
 
 @router.delete(
     "/{expense_id}",
-    status_code=status.HTTP_200_OK
+    response_model=APIResponse[dict]
 )
 def delete_expense(
     expense_id: int,
@@ -223,6 +359,11 @@ def delete_expense(
     db.delete(expense)
     db.commit()
 
-    return {
-        "message": "Expense deleted successfully"
-    }
+    return APIResponse(
+        success=True,
+        message="Expense deleted successfully",
+        data={
+            "expense_id": expense_id
+        }
+    )
+

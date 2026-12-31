@@ -1,4 +1,6 @@
 
+import pytest
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -11,10 +13,8 @@ from app.models.category import Category
 from app.services.security import get_password_hash
 
 
-TEST_DATABASE_URL = "sqlite://"
-
 engine = create_engine(
-    TEST_DATABASE_URL,
+    "sqlite://",
     connect_args={"check_same_thread": False},
     poolclass=StaticPool
 )
@@ -28,19 +28,22 @@ TestingSessionLocal = sessionmaker(
 
 def override_get_db():
     db = TestingSessionLocal()
+
     try:
         yield db
     finally:
         db.close()
 
 
-def setup_test_data():
+@pytest.fixture
+def setup_expense_test():
+
     Base.metadata.create_all(bind=engine)
 
     db = TestingSessionLocal()
 
     user = User(
-        full_name="Test User",
+        full_name="Expense Test User",
         email="expense_test@example.com",
         hashed_password=get_password_hash("Test@12345"),
         is_active=True
@@ -48,7 +51,6 @@ def setup_test_data():
 
     db.add(user)
     db.commit()
-    db.refresh(user)
 
     category = Category(
         name="Food",
@@ -62,100 +64,185 @@ def setup_test_data():
 
     db.close()
 
+    app.dependency_overrides[get_db] = override_get_db
 
-def teardown_test_data():
+    with TestClient(app) as client:
+
+        login_response = client.post(
+            "/auth/login",
+            json={
+                "email": "expense_test@example.com",
+                "password": "Test@12345"
+            }
+        )
+
+        token = login_response.json()["access_token"]
+
+        headers = {
+            "Authorization": f"Bearer {token}"
+        }
+
+        yield client, headers
+
+    app.dependency_overrides.clear()
+
     Base.metadata.drop_all(bind=engine)
 
 
-def test_expense_crud_operations():
-    setup_test_data()
+# ==========================================
+# EXPENSE CRUD TEST
+# ==========================================
 
-    app.dependency_overrides[get_db] = override_get_db
+def test_expense_crud_operations(setup_expense_test):
 
-    try:
-        with TestClient(app) as client:
+    client, headers = setup_expense_test
 
-            # Login
-            login_response = client.post(
-                "/auth/login",
-                json={
-                    "email": "expense_test@example.com",
-                    "password": "Test@12345"
-                }
-            )
+    # Create expense
 
-            assert login_response.status_code == 200
+    create_response = client.post(
+        "/expenses/",
+        json={
+            "title": "Lunch",
+            "amount": 150,
+            "description": "Office lunch",
+            "expense_date": "2026-12-31",
+            "payment_method": "UPI",
+            "category_id": 1
+        },
+        headers=headers
+    )
 
-            token = login_response.json()["access_token"]
+    assert create_response.status_code == 201
 
-            headers = {
-                "Authorization": f"Bearer {token}"
-            }
+    create_data = create_response.json()
 
-            # Create expense
-            create_response = client.post(
-                "/expenses/",
-                json={
-                    "title": "Lunch",
-                    "amount": 150,
-                    "description": "Office lunch",
-                    "expense_date": "2026-12-31",
-                    "payment_method": "UPI",
-                    "category_id": 1
-                },
-                headers=headers
-            )
+    assert create_data["success"] is True
+    assert create_data["message"] == "Expense created successfully"
 
-            assert create_response.status_code == 201
+    expense_id = create_data["data"]["id"]
 
-            expense_id = create_response.json()["id"]
+    assert create_data["data"]["title"] == "Lunch"
 
-            assert create_response.json()["title"] == "Lunch"
+        # Get all expenses
 
-            # Get all expenses
-            get_all_response = client.get(
-                "/expenses/",
-                headers=headers
-            )
+    get_all_response = client.get(
+        "/expenses/",
+        headers=headers
+    )
 
-            assert get_all_response.status_code == 200
-            assert len(get_all_response.json()) == 1
+    assert get_all_response.status_code == 200
 
-            # Get expense by ID
-            get_response = client.get(
-                f"/expenses/{expense_id}",
-                headers=headers
-            )
+    get_all_data = get_all_response.json()
 
-            assert get_response.status_code == 200
-            assert get_response.json()["title"] == "Lunch"
+    assert get_all_data["success"] is True
+    assert get_all_data["message"] == "Expenses retrieved successfully"
 
-            # Update expense
-            update_response = client.put(
-                f"/expenses/{expense_id}",
-                json={
-                    "title": "Dinner",
-                    "amount": 250
-                },
-                headers=headers
-            )
+    assert len(get_all_data["data"]["items"]) == 1
+    assert get_all_data["data"]["total"] == 1
+    assert get_all_data["data"]["skip"] == 0
+    assert get_all_data["data"]["limit"] == 20
+    assert get_all_data["data"]["has_more"] is False
 
-            assert update_response.status_code == 200
-            assert update_response.json()["title"] == "Dinner"
-            assert float(update_response.json()["amount"]) == 250.0
+    assert get_all_data["data"]["items"][0]["title"] == "Lunch"
 
-            # Delete expense
-            delete_response = client.delete(
-                f"/expenses/{expense_id}",
-                headers=headers
-            )
+    # Get expense by ID
 
-            assert delete_response.status_code == 200
+    get_response = client.get(
+        f"/expenses/{expense_id}",
+        headers=headers
+    )
 
-            assert delete_response.json()["message"] == (
-                "Expense deleted successfully"
-            )
+    assert get_response.status_code == 200
 
-    finally:
-        app.dependency_overrides.clear()
-        teardown_test_data()
+    get_data = get_response.json()
+
+    assert get_data["success"] is True
+    assert get_data["data"]["title"] == "Lunch"
+
+    # Update expense
+
+    update_response = client.put(
+        f"/expenses/{expense_id}",
+        json={
+            "title": "Dinner",
+            "amount": 250
+        },
+        headers=headers
+    )
+
+    assert update_response.status_code == 200
+
+    update_data = update_response.json()
+
+    assert update_data["success"] is True
+    assert update_data["message"] == "Expense updated successfully"
+    assert update_data["data"]["title"] == "Dinner"
+    assert float(update_data["data"]["amount"]) == 250.0
+
+    # Delete expense
+
+    delete_response = client.delete(
+        f"/expenses/{expense_id}",
+        headers=headers
+    )
+
+    assert delete_response.status_code == 200
+
+    delete_data = delete_response.json()
+
+    assert delete_data["success"] is True
+    assert delete_data["message"] == "Expense deleted successfully"
+    assert delete_data["data"]["expense_id"] == expense_id
+
+
+# ==========================================
+# INVALID AMOUNT TESTS
+# ==========================================
+
+@pytest.mark.parametrize("amount", [-100, 0])
+def test_expense_rejects_invalid_amount(
+    setup_expense_test,
+    amount
+):
+
+    client, headers = setup_expense_test
+
+    response = client.post(
+        "/expenses/",
+        json={
+            "title": "Invalid Expense",
+            "amount": amount,
+            "description": "Testing invalid amount",
+            "expense_date": "2026-12-31",
+            "payment_method": "UPI",
+            "category_id": 1
+        },
+        headers=headers
+    )
+
+    assert response.status_code == 422
+
+
+# ==========================================
+# INVALID CATEGORY TEST
+# ==========================================
+
+def test_expense_rejects_invalid_category(setup_expense_test):
+
+    client, headers = setup_expense_test
+
+    response = client.post(
+        "/expenses/",
+        json={
+            "title": "Invalid Category Expense",
+            "amount": 100,
+            "description": "Testing category validation",
+            "expense_date": "2026-12-31",
+            "payment_method": "UPI",
+            "category_id": 9999
+        },
+        headers=headers
+    )
+
+    assert response.status_code == 404
+
